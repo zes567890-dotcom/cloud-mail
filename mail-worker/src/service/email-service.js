@@ -499,10 +499,10 @@ const emailService = {
 
 		const domain = emailUtils.getDomain(accountRow.email);
 		const resendToken = resendTokens[domain];
-		const useCloudflareEmail = !!c.env.email;
+		const useCloudflareEmail = !!c.env.email; const useBrevo = !!c.env.BREVO_API_KEY;
 
 		//如果接收方存在站外邮箱，又没有发信服务
-		if (!useCloudflareEmail && !resendToken && !allInternal) {
+		if (!useCloudflareEmail && !useBrevo && !resendToken && !allInternal) {
 			throw new BizError(t('noSendProvider'));
 		}
 
@@ -556,7 +556,7 @@ const emailService = {
 
 		// sendParams 用于渠道请求，saveParams 保留保存记录所需的账号、权限和附件数据。
 		const context = {
-			separate, allInternal, useCloudflareEmail, resendToken, sendParams,
+			separate, allInternal, useCloudflareEmail, useBrevo, resendToken, sendParams,
 			saveParams: {
 				accountId, userId, name, subject, text, html,
 				sendEmail: accountRow.email,
@@ -571,7 +571,7 @@ const emailService = {
 		let deliveries;
 		if (allInternal) {
 			deliveries = this.sendInternal(c, context);
-		} else if (useCloudflareEmail) {
+		} else if (useCloudflareEmail) { deliveries = this.sendCloudflare(c, context); } else if (useBrevo) { deliveries = this.sendBrevo(c, context); } else if (false) {
 			deliveries = this.sendCloudflare(c, context);
 		} else {
 			deliveries = this.sendResend(c, context);
@@ -760,7 +760,7 @@ const emailService = {
 		})), { batchValidation: 'strict' });
 	},
 
-	async sendByCloudflareEmail(c, params) {
+	async *sendBrevo(c, { separate, sendParams, saveParams }) { if (separate) { for (const receiveEmail of sendParams.receiveEmail) { yield* this.sendAndSave(c, { saveParams, receiveEmail, saveEmail: receiveEmail, send: () => this.sendByBrevo(c, { ...sendParams, receiveEmail: [receiveEmail] }) }); } return; } yield* this.sendAndSave(c, { saveParams, receiveEmail: sendParams.receiveEmail, saveEmail: sendParams.receiveEmail, send: () => this.sendByBrevo(c, sendParams) }); }, async sendByBrevo(c, params) { const payload = { sender: { name: params.name || params.accountEmail, email: params.accountEmail }, to: params.receiveEmail.map(email => ({ email })), subject: params.subject || '(no subject)', textContent: params.text || ' ' }; if (params.html) payload.htmlContent = params.html; if (params.ccEmail?.length) payload.cc = params.ccEmail.map(email => ({ email })); if (params.bccEmail?.length) payload.bcc = params.bccEmail.map(email => ({ email })); if (params.sendType === 'reply' && params.messageId) payload.headers = { 'in-reply-to': params.messageId, references: params.messageId }; const attachments = await this.toResendAttachments(params.attachments); if (attachments.length) payload.attachment = attachments.map(att => ({ name: att.filename, content: att.content })); const res = await fetch('https://api.brevo.com/v3/smtp/email', { method: 'POST', headers: { 'api-key': c.env.BREVO_API_KEY, 'Content-Type': 'application/json', accept: 'application/json' }, body: JSON.stringify(payload) }); const data = await res.json().catch(() => ({})); if (!res.ok) throw new BizError(`Brevo send failed: ${data.message || data.code || res.status}`); return { data: { id: data.messageId || '' } }; }, async sendByCloudflareEmail(c, params) {
 		const sendForm = {
 			from: { email: params.accountEmail, name: params.name },
 			to: [...params.receiveEmail],
